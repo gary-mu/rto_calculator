@@ -18,6 +18,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import legal
+import month_text as mt
 import pto_ai
 import rto_logic as rl
 import sync
@@ -86,8 +87,7 @@ def fmt_month(d: date) -> str:
     return f"{d:%B %Y}"
 
 
-def plural(n: int, word: str) -> str:
-    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+plural = mt.plural
 
 
 def day_sets() -> dict:
@@ -116,7 +116,7 @@ def pace_meter(label: str, share: float, done: int, base: int, target: float) ->
         f'the policy asks for {target:g} percent">'
         f'<span style="inline-size:{min(share, 100):.1f}%"></span>'
         f'<i style="inset-inline-start:{min(target, 100):.1f}%"></i></span>'
-        f'<p class="pace-note">{done} of {plural(base, "day")} count as in, the policy asks for {target:g}%</p>'
+        f'<p class="pace-note">{mt.counted_note(done, base, target)}</p>'
         "</div>"
     )
 
@@ -391,6 +391,12 @@ def shift_month(step: int):
     ss.view_month = date(y + (m - 1) // 12, (m - 1) % 12 + 1, 1)
 
 
+def pick_month(first: date):
+    """Jump to a month from the top card's menu, and close the menu."""
+    ss.view_month = first
+    ss.month_menu = False
+
+
 def add_plan(dates):
     for d in dates:
         mark_day(d, "pto")
@@ -630,39 +636,63 @@ workday_set = set(rl.workdays_between(policy.start, policy.end, holidays))
 
 # ------------------------------------------------------------------ header
 
-cur = summary.current
-if cur is None:
-    head = "Today is outside your period"
-    sub = f"The period runs {fmt_day(policy.start)}, {policy.start.year} to {fmt_day(policy.end)}, {policy.end.year}."
-elif cur.required == 0:
-    head = f"No office days needed in {cur.first:%B}"
-    sub = f"{plural(cur.workdays, 'workday')} this month, {cur.pto + cur.sick + cur.other} of them off."
-elif cur.remaining == 0:
-    head = f"{cur.first:%B} is covered"
-    sub = f"{cur.attended + cur.credit} of {cur.total} required days counted."
-elif cur.shortfall:
-    head = f"{cur.first:%B} needs {plural(cur.remaining, 'more day')}"
-    sub = (
-        f"{cur.attended + cur.credit} of {cur.total} counted, and only "
-        f"{plural(cur.left, 'free workday')} left this month."
-    )
-else:
-    head = f"{plural(cur.remaining, 'more office day')} in {cur.first:%B}"
-    sub = f"{cur.attended + cur.credit} of {cur.total} counted, {plural(cur.left, 'free workday')} left to pick from."
+# One month for the whole page: the top card, the four figures and the
+# calendar all show it. It starts on today's month, or the nearest month of
+# the period when today falls outside it.
+first_month = policy.start.replace(day=1)
+last_month = policy.end.replace(day=1)
+this_month = today.replace(day=1)
+if "view_month" not in ss:
+    ss.view_month = this_month
+ss.view_month = min(max(ss.view_month, first_month), last_month)
+vm: date = ss.view_month
+msum = next(m for m in summary.months if m.key == rl.month_key(vm))
 
-paces = []
-if cur is not None:
-    paces.append(pace_meter(f"in {cur.first:%B}", cur.share, cur.attended + cur.credit, cur.base, policy.percent))
-paces.append(
-    pace_meter("this period", summary.share, summary.attended + summary.credit, summary.base, policy.percent)
-)
+head, sub = mt.headline(msum)
+if summary.current is None:
+    sub = (
+        f"Today is outside your period, which runs {fmt_day(policy.start)}, {policy.start.year} "
+        f"to {fmt_day(policy.end)}, {policy.end.year}."
+    )
+paces = [
+    pace_meter(f"in {vm:%B}", msum.share, msum.attended + msum.credit, msum.base, policy.percent),
+    pace_meter("this period", summary.share, summary.attended + summary.credit, summary.base, policy.percent),
+]
 
 top_l, top_r = st.columns([5, 2], vertical_alignment="center")
 with top_l:
-    html(
-        f'<div class="band"><h1>{escape(head)}</h1><p class="lead">{escape(sub)}</p>'
-        f'<div class="paces">{"".join(paces)}</div></div>'
-    )
+    with st.container(key="band"):
+        # Step a month with the arrows, or open the month's name to jump to any month.
+        with st.container(key="bandnav", horizontal=True, vertical_alignment="center", gap="small"):
+            st.button(
+                "", icon=":material/chevron_left:", key="band_prev", on_click=shift_month, args=(-1,),
+                disabled=vm <= first_month, help="Previous month",
+            )
+            menu = st.popover(fmt_month(vm), key="month_menu", on_change="rerun", help="Pick a month")
+            st.button(
+                "", icon=":material/chevron_right:", key="band_next", on_click=shift_month, args=(1,),
+                disabled=vm >= last_month, help="Next month",
+            )
+            if vm != this_month and first_month <= this_month <= last_month:
+                st.button("This month", key="band_now", on_click=pick_month, args=(this_month,))
+        with menu:
+            for year in sorted({m.first.year for m in summary.months}):
+                html(f'<p class="pick-year">{year}</p>')
+                with st.container(key=f"pickyear_{year}"):
+                    for m in summary.months:
+                        if m.first.year != year:
+                            continue
+                        st.button(
+                            f"**{m.first:%b}** *{mt.short_status(m)}*",
+                            key="pickmonth_now" if m.first == this_month else f"pickmonth_{m.key}",
+                            type="primary" if m.first == vm else "secondary",
+                            on_click=pick_month, args=(m.first,), width="stretch",
+                            help="This month" if m.first == this_month else None,
+                        )
+        html(
+            f'<h1>{escape(head)}</h1><p class="lead">{escape(sub)}</p>'
+            f'<div class="paces">{"".join(paces)}</div>'
+        )
 with top_r:
     with st.container(key="today_action"):
         if today in ss.office:
@@ -674,27 +704,16 @@ with top_r:
                 help=None if today in workday_set else "Today is not a workday in your period.",
             )
 
-# The four figures are for one month: this one, or the nearest month of the
-# period when today falls outside it.
-if cur is not None:
-    sm = cur
-else:
-    sm = summary.months[0] if today < policy.start else summary.months[-1]
+# The four figures are for the month the top card shows.
+sm = msum
 month_days = [d for d in workday_set if rl.month_key(d) == sm.key]
 logged = [d for d in month_days if d in ss.office and d not in away_days]
 been = sum(1 for d in logged if d <= today)
 planned = len(logged) - been
 leave = sm.pto + sm.sick + sm.other
 basis = f"{policy.percent:g}% of {plural(sm.base, 'day')}, rounded up"
-in_note = "logged so far, and marked ahead"
-if sm.credit:
-    in_note += f". {plural(sm.credit, 'more day')} count as in"
-if sm.required == 0:
-    go_note = "nothing needed this month"
-elif sm.remaining == 0:
-    go_note = "covered, with what you have planned" if planned else "covered"
-else:
-    go_note = f"{plural(sm.left, 'free workday')} left"
+in_note = mt.logged_note(sm)
+go_note = mt.to_go_note(sm, planned)
 leave_parts = [f"{sm.pto} PTO"] + ([f"{sm.sick} sick"] if sm.sick else []) + ([f"{sm.other} other"] if sm.other else [])
 stats = [
     (f"Required in {sm.first:%B}", sm.total, basis),
@@ -738,14 +757,7 @@ track_tab, plan_tab, month_tab, holiday_tab = st.tabs(["Track", "PTO-maxxing ✨
 # ------------------------------------------------------------------- track
 
 with track_tab:
-    first_month = policy.start.replace(day=1)
-    last_month = policy.end.replace(day=1)
-    if "view_month" not in ss:
-        ss.view_month = today.replace(day=1)
-    ss.view_month = min(max(ss.view_month, first_month), last_month)
-    vm: date = ss.view_month
-    msum = next(m for m in summary.months if m.key == rl.month_key(vm))
-
+    # The same month as the top card; these arrows move both.
     with st.container(key="monthnav"):
         n1, n2, n3 = st.columns([1, 5, 1], vertical_alignment="center")
         n1.button(
