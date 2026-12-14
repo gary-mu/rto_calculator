@@ -133,7 +133,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirement
 
 Streamlit Community Cloud puts an app to sleep when nobody visits it.
 `.github/workflows/keep-awake.yml` opens the app in a headless browser every
-six hours with `scripts/keep_awake.py`, and presses the wake-up button if the
+two hours (GitHub skips many scheduled slots) with `scripts/keep_awake.py`, and presses the wake-up button if the
 app has gone to sleep. It can also be run by hand from the Actions tab.
 GitHub pauses scheduled workflows after 60 days without repository activity.
 
