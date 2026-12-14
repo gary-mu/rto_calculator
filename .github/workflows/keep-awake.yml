@@ -1,13 +1,17 @@
 name: Keep the app awake
 
 # Streamlit Community Cloud puts an app to sleep when nobody visits it.
-# This opens the app in a real browser a few times a day, and wakes it if it
+# This opens the app in a real browser through the day, and wakes it if it
 # has gone to sleep. GitHub pauses scheduled workflows in a repository with
 # no activity for 60 days; re-enable it from the Actions tab if that happens.
+#
+# GitHub does not run every scheduled slot: with a slot every 6 hours it ran
+# this about 1.6 times a day. A slot every 2 hours leaves room for the ones
+# it skips.
 
 on:
   schedule:
-    - cron: "17 */6 * * *"  # every 6 hours, off the top of the hour
+    - cron: "17 */2 * * *"  # every 2 hours, off the top of the hour
   workflow_dispatch:
 
 permissions:
@@ -22,15 +26,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      # The runner already has Chrome. Driving that one means nothing is
+      # downloaded with apt, which is what failed when a package mirror on the
+      # runner image returned an error.
       - name: Install Playwright
-        run: |
-          pip install playwright
-          playwright install --with-deps chromium
+        run: pip install playwright
       - name: Visit the app
         env:
           APP_URL: https://rto-calculate.streamlit.app/
+          BROWSER_CHANNEL: chrome
         run: python scripts/keep_awake.py
